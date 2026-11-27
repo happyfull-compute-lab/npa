@@ -174,8 +174,8 @@ void main(unsigned long hartid, unsigned long dtb)
 	uint64_t t = (uint64_t)npa_trap_entry;
 	uputs("A mtvec\n");
 	asm volatile("csrw mtvec, %0" :: "r"(t));
-	asm volatile("csrw pmpaddr0, %0" :: "r"(0x28000000UL));
-	asm volatile("csrw pmpcfg0, %0" :: "r"(0x0FUL));
+	asm volatile("csrw pmpaddr0, %0" :: "r"(~0UL >> 10));
+	asm volatile("csrw pmpcfg0, %0" :: "r"(0x1FUL));
 	asm volatile("csrw medeleg, %0" :: "r"(0xf0ffUL)); /* NPA: impl fallback only */
 	asm volatile("csrw mideleg, %0" :: "r"(0xffffUL));
 	asm volatile("csrw satp, zero");
