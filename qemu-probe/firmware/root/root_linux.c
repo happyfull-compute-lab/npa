@@ -1,165 +1,201 @@
-/* NPA root — minimal Linux boot (no OpenSBI / U-Boot / EFI).
- *
- * ecall == ascend. Linux SBI calls arrive as ascend(SERVICE).
- * Custom DESCEND enters the Linux domain (a0=dcb, a1=entry).
- */
 #include <stdint.h>
-
 #define UART0 0x10000000UL
-#define EID_NPA 0x4E504100UL
+#define LINUX_ENTRY 0x80200000UL
 
-/* SBI a7: legacy console 0x01, base 0x10, TIME 0x54494D45, SRST 0x53525354 */
-#define SBI_CONSOLE_PUTCHAR 0x01
-#define SBI_EXT_TIME        0x54494D45
-#define SBI_EXT_SRST        0x53525354
+static volatile uint64_t trap_n;
 
-static void uart_init(void)
+static void uputs(const char *s)
 {
-	volatile uint8_t *u = (volatile uint8_t *)UART0;
-	u[1] = 0x00; /* IER */
-	u[3] = 0x80; /* LCR DLAB */
-	u[0] = 0x01; /* DLL */
-	u[1] = 0x00; /* DLM */
-	u[3] = 0x03; /* 8n1 */
-	u[2] = 0xC7; /* FIFO */
-	u[4] = 0x0B; /* DTR RTS OUT2 */
-}
-
-static void uart_putc(char c)
-{
-	volatile uint8_t *u = (volatile uint8_t *)UART0;
-	*u = (uint8_t)c;
-}
-
-static void uart_puts(const char *s)
-{
+	volatile uint8_t *u = (void *)UART0;
 	while (*s) {
-		if (*s == '\n')
-			uart_putc('\r');
-		uart_putc(*s++);
+		if (*s == 10)
+			*u = 13;
+		*u = (uint8_t)*s++;
 	}
 }
 
-/* Linux entry: a0=hartid, a1=dtb */
-typedef void (*linux_entry_t)(unsigned long hartid, unsigned long dtb);
-
-static uint64_t linux_entry_addr;
-static uint64_t linux_dtb_addr;
-static uint64_t parent_cont;
-
-/* SBI-ish via ascend handler */
-static void npa_service(uint64_t a7, uint64_t a6, uint64_t a0)
+static void uhex(uint64_t v)
 {
-	(void)a6;
-	if (a7 == SBI_CONSOLE_PUTCHAR) {
-		uart_putc((char)a0);
+	static const char *h = "0123456789abcdef";
+	uputs("0x");
+	for (int i = 60; i >= 0; i -= 4) {
+		volatile uint8_t *u = (void *)UART0;
+		*u = h[(v >> i) & 0xf];
+	}
+}
+
+struct tf {
+	uint64_t ra, t0, t1, t2, t3, t4, t5, t6;      /* 0-56 */
+	uint64_t s0, s1, s2, s3, s4, s5, s6, s7;      /* 64-120 */
+	uint64_t s8, s9, s10, s11;                    /* 128-152 */
+	uint64_t a0, a1, a2, a3, a4, a5, a6, a7;      /* 160-216 */
+};
+
+void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
+{
+	unsigned long c = mcause & 0xff;
+	if (c == 8 || c == 9 || c == 11) {
+		uint64_t err = 0, val = 0;
+		uint64_t eid = f->a7, fid = f->a6;
+		uputs("S");
+		uhex(eid);
+		uputs(" f");
+		uhex(fid);
+		uputs("\n");
+		if (eid == 0x01UL || eid == 0x4442434EUL) {
+			volatile uint8_t *u = (void *)UART0;
+			*u = (uint8_t)f->a0;
+		} else if (eid == 0x10UL) {
+			if (fid == 0)
+				val = 0x02000000UL;
+			else if (fid == 1)
+				val = 0x4E5041UL;
+			else if (fid == 3) {
+				if (f->a0 == 0x54494D45UL || f->a0 == 0x735049UL ||
+				    f->a0 == 0x52464E43UL)
+					val = 1;
+			} else {
+				val = 0;
+			}
+		} else if (eid == 0x54494D45UL) {
+			/* set_timer: program CLINT mtimecmp */
+			volatile uint64_t *mt = (void *)0x2004000UL;
+			*mt = f->a0;
+			val = 0;
+		} else if (eid == 0x735049UL || eid == 0x52464E43UL) {
+			val = 0;
+		} else if (eid == 0x53525354UL) {
+			uputs("SRST\n");
+			for (;;)
+				asm volatile("wfi");
+		} else {
+			err = (uint64_t)-2;
+		}
+		f->a0 = err;
+		f->a1 = val;
+		asm volatile("csrw mepc, %0" :: "r"(mepc + 4));
 		return;
 	}
-	if (a7 == SBI_EXT_SRST) {
-		uart_puts("[root] SRST\n");
-		for (;;)
-			asm volatile("nop");
-	}
-	/* TIME / others: stub ok for early boot */
-}
-
-void npa_c_handler(uint64_t scause, uint64_t sepc)
-{
-	uint64_t a0, a1, a7;
-	asm volatile("mv %0, a0" : "=r"(a0));
-	asm volatile("mv %0, a1" : "=r"(a1));
-	asm volatile("mv %0, a7" : "=r"(a7));
-
-	if ((scause & 0xff) == 8) {
-		/* ecall == ascend; Linux SBI uses a7 as extension */
-		npa_service(a7, 0, a0);
-		/* return success in a0 */
-		asm volatile("mv a0, zero");
-		asm volatile("csrw sepc, %0" :: "r"(sepc + 4));
-		uint64_t s;
-		asm volatile("csrr %0, sstatus" : "=r"(s));
-		s |= (1UL << 8); /* SPP=S if we return to S; Linux runs S for now */
-		asm volatile("csrw sstatus, %0" :: "r"(s));
+	if (c == 7 || (mcause >> 63)) {
+		/* timer irq: clear mip.STIP via setting mtimecmp far */
+		volatile uint64_t *mt = (void *)0x2004000UL;
+		*mt = 0xffffffffffffffffULL;
+		/* set STIP so S-mode sees timer irq */
+		asm volatile("csrs mip, %0" :: "r"(1UL << 5));
+		asm volatile("csrw mepc, %0" :: "r"(mepc));
 		return;
 	}
-	uart_puts("[root] trap cause sepc\n");
-	asm volatile("csrw sepc, %0" :: "r"(sepc + 4));
+	uputs("trap c=");
+	uhex(c);
+	uputs(" pc=");
+	uhex(mepc);
+	uputs(" n=");
+	uhex(trap_n);
+	uputs(" HALT\n");
+	for (;;)
+		asm volatile("wfi");
 }
 
-__attribute__((aligned(4), naked)) void npa_trap_entry(void)
+__attribute__((aligned(4))) void npa_trap_entry(void)
 {
 	asm volatile(
-		"addi sp, sp, -128\n"
+		"addi sp, sp, -256\n"
 		"sd ra, 0(sp)\n"
 		"sd t0, 8(sp)\n"
 		"sd t1, 16(sp)\n"
-		"csrr t0, scause\n"
-		"csrr t1, sepc\n"
-		"mv a0, t0\n"
-		"mv a1, t1\n"
+		"sd t2, 24(sp)\n"
+		"sd t3, 32(sp)\n"
+		"sd t4, 40(sp)\n"
+		"sd t5, 48(sp)\n"
+		"sd t6, 56(sp)\n"
+		"sd s0, 64(sp)\n"
+		"sd s1, 72(sp)\n"
+		"sd s2, 80(sp)\n"
+		"sd s3, 88(sp)\n"
+		"sd s4, 96(sp)\n"
+		"sd s5, 104(sp)\n"
+		"sd s6, 112(sp)\n"
+		"sd s7, 120(sp)\n"
+		"sd s8, 128(sp)\n"
+		"sd s9, 136(sp)\n"
+		"sd s10, 144(sp)\n"
+		"sd s11, 152(sp)\n"
+		"sd a0, 160(sp)\n"
+		"sd a1, 168(sp)\n"
+		"sd a2, 176(sp)\n"
+		"sd a3, 184(sp)\n"
+		"sd a4, 192(sp)\n"
+		"sd a5, 200(sp)\n"
+		"sd a6, 208(sp)\n"
+		"sd a7, 216(sp)\n"
+		"la t0, trap_n\n"
+		"ld t1, 0(t0)\n"
+		"addi t1, t1, 1\n"
+		"sd t1, 0(t0)\n"
+		"mv a0, sp\n"
+		"csrr a1, mcause\n"
+		"csrr a2, mepc\n"
 		"jal ra, npa_c_handler\n"
 		"ld ra, 0(sp)\n"
 		"ld t0, 8(sp)\n"
 		"ld t1, 16(sp)\n"
-		"addi sp, sp, 128\n"
-		"sret\n"
+		"ld t2, 24(sp)\n"
+		"ld t3, 32(sp)\n"
+		"ld t4, 40(sp)\n"
+		"ld t5, 48(sp)\n"
+		"ld t6, 56(sp)\n"
+		"ld s0, 64(sp)\n"
+		"ld s1, 72(sp)\n"
+		"ld s2, 80(sp)\n"
+		"ld s3, 88(sp)\n"
+		"ld s4, 96(sp)\n"
+		"ld s5, 104(sp)\n"
+		"ld s6, 112(sp)\n"
+		"ld s7, 120(sp)\n"
+		"ld s8, 128(sp)\n"
+		"ld s9, 136(sp)\n"
+		"ld s10, 144(sp)\n"
+		"ld s11, 152(sp)\n"
+		"ld a0, 160(sp)\n"
+		"ld a1, 168(sp)\n"
+		"ld a2, 176(sp)\n"
+		"ld a3, 184(sp)\n"
+		"ld a4, 192(sp)\n"
+		"ld a5, 200(sp)\n"
+		"ld a6, 208(sp)\n"
+		"ld a7, 216(sp)\n"
+		"addi sp, sp, 256\n"
+		"mret\n"
 	);
 }
 
-/* QEMU custom-0 DESCEND: opcode 0x0B, funct3=0 */
-static inline long npa_descend_insn(unsigned long dcb, unsigned long entry)
+void main(unsigned long hartid, unsigned long dtb)
 {
-	register long a0 asm("a0") = (long)dcb;
-	register long a1 asm("a1") = (long)entry;
-	register long rd asm("a0");
-	asm volatile(".insn r 0x0B, 0, 0, %0, %1, %2"
-		     : "=r"(rd)
-		     : "r"(a0), "r"(a1)
-		     : "memory");
-	return (long)rd;
-}
+	uint64_t t = (uint64_t)npa_trap_entry;
+	uputs("A mtvec\n");
+	asm volatile("csrw mtvec, %0" :: "r"(t));
+	asm volatile("csrw pmpaddr0, %0" :: "r"(0x28000000UL));
+	asm volatile("csrw pmpcfg0, %0" :: "r"(0x0FUL));
+	asm volatile("csrw medeleg, %0" :: "r"(0xf0ffUL));
+	asm volatile("csrw mideleg, %0" :: "r"(0xffffUL));
+	asm volatile("csrw satp, zero");
+	uputs("B linux\n");
 
-void npa_root_main(unsigned long hartid, unsigned long dtb)
-{
-	uart_init();
-	uart_puts("[root] NPA root v0.7 — boot Linux (no SBI/U-Boot/EFI)\n");
-
-	uint64_t tvec = (uint64_t)(uintptr_t)npa_trap_entry;
-	asm volatile("csrw stvec, %0" :: "r"(tvec));
-
-	/* Linux Image is loaded by QEMU -device loader at 0x80200000 */
-	linux_entry_addr = 0x80200000UL;
-	linux_dtb_addr = dtb ? dtb : 0x81000000UL;
-
-	uart_puts("[root] enter Linux entry=");
-	/* Print hex briefly */
-	for (int i = 0; i < 16; i++) {
-		char c = "0123456789abcdef"[(linux_entry_addr >> (60 - 4 * i)) & 0xf];
-		uart_putc(c);
-	}
-	uart_puts("\n");
-
-	/* If Linux image is not this ELF, user loads separately.
-	 * This root is the NPA service CPU once Linux ecalls. */
-	parent_cont = 0;
-	asm volatile("csrw sepc, %0" :: "r"(linux_entry_addr));
 	asm volatile("mv a0, %0" :: "r"(hartid));
-	asm volatile("mv a1, %0" :: "r"(linux_dtb_addr));
+	asm volatile("mv a1, %0" :: "r"(dtb));
+	asm volatile("csrw mepc, %0" :: "r"(LINUX_ENTRY));
 	uint64_t s;
-	asm volatile("csrr %0, sstatus" : "=r"(s));
-	s &= ~(1UL << 8); /* SPP=U optional; keep S for early Linux */
-	s |= (1UL << 8);
-	asm volatile("csrw sstatus, %0" :: "r"(s));
-	asm volatile("sret");
-
+	asm volatile("csrr %0, mstatus" : "=r"(s));
+	s &= ~(3UL << 11);
+	s |= (1UL << 11);
+	s |= (1UL << 3);
+	asm volatile("csrw mstatus, %0" :: "r"(s));
+	asm volatile("mret");
 	for (;;)
-		asm volatile("nop");
+		asm volatile("wfi");
 }
 
 __attribute__((section(".text._start"), naked)) void _start(void)
 {
-	asm volatile(
-		"lla sp, _stack_top\n"
-		"j npa_root_main\n"
-	);
+	asm volatile("lla sp, _stack_top\n j main");
 }
