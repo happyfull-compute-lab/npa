@@ -176,10 +176,21 @@ void main(unsigned long hartid, unsigned long dtb)
 	asm volatile("csrw mtvec, %0" :: "r"(t));
 	asm volatile("csrw pmpaddr0, %0" :: "r"(0x28000000UL));
 	asm volatile("csrw pmpcfg0, %0" :: "r"(0x0FUL));
-	asm volatile("csrw /* NPA: no medeleg — edel/exc */ 0*, %0" :: "r"(0xf0ffUL));
+	asm volatile("csrw medeleg, %0" :: "r"(0xf0ffUL)); /* NPA: impl fallback only */
 	asm volatile("csrw mideleg, %0" :: "r"(0xffffUL));
 	asm volatile("csrw satp, zero");
 	uputs("B linux\n");
+
+	/* NPA: descend(dcb, entry) via custom-0 */
+	asm volatile(
+		"mv a0, %0\n\t"
+		"mv a1, %1\n\t"
+		".balign 4\n\t"
+		".word 0x00B5000B\n"
+		:
+		: "r"(dtb), "r"((unsigned long)LINUX_ENTRY)
+		: "a0", "a1", "memory"
+	);
 
 	asm volatile("mv a0, %0" :: "r"(hartid));
 	asm volatile("mv a1, %0" :: "r"(dtb));
