@@ -9,7 +9,7 @@
 
 | NPA | RISC-V 侧（编码/执行） | 说明 |
 |-----|------------------------|------|
-| `descend(dcb)` | **自定义指令** custom-0 `0x0B` | 不是 ecall；不进 M/S 逻辑 |
+| `descend(dcb)` | **自定义指令** custom-0 `0x0B` | 进入子域；权限随 DCB，不绑降特权 |
 | `ascend(reason,x)` | **`ecall`（别名）** | 语义仍是 ascend，不是 SBI |
 | 调用点续体 | 硬件/软件存 Context | 不靠 `ra` 双职；不写 DCB |
 | first / resume | lifecycle FREE/LIVE/TERM | 软件无分支 |
@@ -33,9 +33,9 @@
 
 | 旧 | NPA |
 |----|-----|
-| M / S / U | **域树**（root / child / δ） |
+| M / S / U | **域树**；priv 由 DCB/域配置导出 |
 | EL / Ring | 不存在（场景类比脚注） |
-| `mret` / `sret` | **`descend` / `ascend`** |
+| `mret` / `sret` | **`descend` / `ascend`**（enter domain） |
 | `satp` 页表 | **`ptb` + memory manager**（可映射 Sv39 walk） |
 | PMP | **`ipa` 约束 + 权限表**（接口可借用 CSR 形） |
 

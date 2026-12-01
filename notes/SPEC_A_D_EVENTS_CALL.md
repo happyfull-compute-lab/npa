@@ -73,7 +73,7 @@ ascend(reason, x)   进入父异常入口（唯一向上原语）
 
 | 旧 | 新 |
 |----|----|
-| `descend` 后父域丢控制权，只有 trap_vector | `descend` 降特权进入；续体若需要则软件存 |
+| `descend` 后父域丢控制权，只有 trap_vector | `descend` 进入子域；续体若需要则软件存 |
 | `ascend` → 父 trap_vector | `ascend` → **父异常入口**（统一） |
 | `RETURN` = 又一次 descend | 不需要；resume 就是再 `descend` |
 | `escalate` vs `return_to_parent` | 同一 `ascend`，reason 不同 |
