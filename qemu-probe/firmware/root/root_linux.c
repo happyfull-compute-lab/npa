@@ -33,6 +33,7 @@ struct tf {
 
 void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 {
+	uputs("H c="); uhex(mcause & 0xff); uputs(" pc="); uhex(mepc); uputs("\n");
 	unsigned long c = mcause & 0xff;
 	if (c == 8 || c == 9 || c == 11) {
 		uint64_t err = 0, val = 0;
@@ -41,6 +42,12 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 		uhex(eid);
 		uputs(" f");
 		uhex(fid);
+		{
+			uint64_t ms;
+			asm volatile("csrr %0, mstatus" : "=r"(ms));
+			uputs(" MPP=");
+			uhex((ms >> 11) & 3);
+		}
 		uputs("\n");
 		if (eid == 0x01UL || eid == 0x4442434EUL) {
 			volatile uint8_t *u = (void *)UART0;
@@ -69,6 +76,7 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 			for (;;)
 				asm volatile("wfi");
 		} else {
+			uputs("UNKNOWN eid="); uhex(eid); uputs("\n");
 			err = (uint64_t)-2;
 		}
 		f->a0 = err;
@@ -86,9 +94,36 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 		return;
 	}
 	uputs("trap c=");
+	{
+		uint64_t ms;
+		asm volatile("csrr %0, mstatus" : "=r"(ms));
+		uputs(" MPP="); uhex((ms >> 11) & 3);
+	}
+	{
+		uint64_t ms;
+		asm volatile("csrr %0, mstatus" : "=r"(ms));
+		uputs(" mstat="); uhex(ms);
+	}
+	{
+		uint64_t pc;
+		asm volatile("csrr %0, mepc" : "=r"(pc));
+		uputs(" mepc="); uhex(pc);
+	}
 	uhex(c);
 	uputs(" pc=");
 	uhex(mepc);
+	{
+		uint64_t bad;
+		asm volatile("csrr %0, mtval" : "=r"(bad));
+		uputs(" bad=");
+		uhex(bad);
+	}
+	{
+		uint64_t sp;
+		asm volatile("csrr %0, satp" : "=r"(sp));
+		uputs(" satp=");
+		uhex(sp);
+	}
 	uputs(" n=");
 	uhex(trap_n);
 	uputs(" HALT\n");
@@ -181,6 +216,7 @@ void main(unsigned long hartid, unsigned long dtb)
 	asm volatile("csrw satp, zero");
 	uputs("B linux\n");
 
+	uputs("C before-descend\n");
 	/* NPA: descend(dcb, entry) via custom-0 */
 	asm volatile(
 		"mv a0, %0\n\t"
@@ -192,6 +228,7 @@ void main(unsigned long hartid, unsigned long dtb)
 		: "a0", "a1", "memory"
 	);
 
+uputs("D after-descend\n");
 	asm volatile("mv a0, %0" :: "r"(hartid));
 	asm volatile("mv a1, %0" :: "r"(dtb));
 	asm volatile("csrw mepc, %0" :: "r"(LINUX_ENTRY));
@@ -201,6 +238,11 @@ void main(unsigned long hartid, unsigned long dtb)
 	s |= (1UL << 11);
 	s |= (1UL << 3);
 	asm volatile("csrw mstatus, %0" :: "r"(s));
+	{
+		uint64_t ms;
+		asm volatile("csrr %0, mstatus" : "=r"(ms));
+		uputs("before-mret mstatus="); uhex(ms); uputs("\n");
+	}
 	asm volatile("mret");
 	for (;;)
 		asm volatile("wfi");
