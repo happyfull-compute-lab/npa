@@ -3,6 +3,7 @@
 #define LINUX_ENTRY 0x80200000UL
 
 static volatile uint64_t trap_n;
+char trap_stack[4096] __attribute__((aligned(16)));
 
 static void uputs(const char *s)
 {
@@ -34,6 +35,15 @@ struct tf {
 void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 {
 	uputs("H c="); uhex(mcause & 0xff); uputs(" pc="); uhex(mepc); uputs("\n");
+	{ uint64_t ms; asm volatile("csrr %0, mstatus" : "=r"(ms)); uputs(" mstat="); uhex(ms); uputs("\n"); }
+	if ((mcause & 0xff) == 7 || (mcause >> 63)) {
+		/* timer irq: clear mip.STIP, let S-mode handle */
+		volatile uint64_t *mt = (volatile uint64_t *)0x2004000UL;
+		*mt = 0xffffffffffffffffULL;
+		asm volatile("csrs mip, %0" :: "r"(1UL << 5));
+		asm volatile("csrw mepc, %0" :: "r"(mepc));
+		return;
+	}
 	unsigned long c = mcause & 0xff;
 	if (c == 8 || c == 9 || c == 11) {
 		uint64_t err = 0, val = 0;
@@ -42,6 +52,7 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 		uhex(eid);
 		uputs(" f");
 		uhex(fid);
+		uputs(" a0="); uhex(f->a0);
 		{
 			uint64_t ms;
 			asm volatile("csrr %0, mstatus" : "=r"(ms));
@@ -134,7 +145,15 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 __attribute__((aligned(4))) void npa_trap_entry(void)
 {
 	asm volatile(
+		"li t0, 0x10000000\n"
+		"li t1, 84\n"
+		"sb t1, 0(t0)\n"
+		"mv t2, sp\n"
+		"lla sp, trap_stack\n"
+		"li t3, 4096\n"
+		"add sp, sp, t3\n"
 		"addi sp, sp, -256\n"
+		"sd t2, 224(sp)\n"
 		"sd ra, 0(sp)\n"
 		"sd t0, 8(sp)\n"
 		"sd t1, 16(sp)\n"
@@ -174,7 +193,6 @@ __attribute__((aligned(4))) void npa_trap_entry(void)
 		"ld ra, 0(sp)\n"
 		"ld t0, 8(sp)\n"
 		"ld t1, 16(sp)\n"
-		"ld t2, 24(sp)\n"
 		"ld t3, 32(sp)\n"
 		"ld t4, 40(sp)\n"
 		"ld t5, 48(sp)\n"
@@ -199,7 +217,8 @@ __attribute__((aligned(4))) void npa_trap_entry(void)
 		"ld a5, 200(sp)\n"
 		"ld a6, 208(sp)\n"
 		"ld a7, 216(sp)\n"
-		"addi sp, sp, 256\n"
+		"ld t2, 24(sp)\n"
+		"ld sp, 224(sp)\n"
 		"mret\n"
 	);
 }
@@ -214,6 +233,9 @@ void main(unsigned long hartid, unsigned long dtb)
 	asm volatile("csrw medeleg, %0" :: "r"(0xf0ffUL)); /* NPA: impl fallback only */
 	asm volatile("csrw mideleg, %0" :: "r"(0xffffUL));
 	asm volatile("csrw satp, zero");
+	/* allow S-mode cycle/instret/time */
+	asm volatile("csrw mcounteren, %0" :: "r"(0x7UL));
+	asm volatile("csrw scounteren, %0" :: "r"(0x7UL));
 	uputs("B linux\n");
 
 	uputs("C before-descend\n");
