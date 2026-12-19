@@ -28,6 +28,7 @@ python -m model.isolation
 |------------|------|
 | **npa-spec** | Official Sphinx specification |
 | **npa** (this) | Research notes and probes |
+| **qemu-npa** / `happyfull-compute-lab/qemu` `npa` | QEMU v10.2.4 with NPA patches |
 | rpa-paper | Pre-split workspace (legacy) |
 | rpa-pysim, academic | Older tools and papers (legacy) |
 

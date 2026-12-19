@@ -1,6 +1,7 @@
 # NPA RISC-V QEMU Probe — Design
 
-> Status: design first, implement after review.  
+> Status: see [STATUS.md](STATUS.md). Linux boots on NPA QEMU (single hart);
+> 3-hart hyp/vmA/vmB topology below is the next step.  
 > Goal: run an NPA-shaped stack on RISC-V QEMU and stress the frozen spec.
 
 ---
