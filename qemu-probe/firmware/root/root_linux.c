@@ -59,6 +59,8 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 	}
 	unsigned long c = mcause & 0xff;
 	if (c == 8 || c == 9 || c == 11) {
+		/* NPA ascend(SERVICE, x): x is the SBI payload
+		 * (a6=fid, a7=eid, a0–a5 args). reason is SERVICE. */
 		uint64_t err = 0, val = 0;
 		uint64_t eid = f->a7, fid = f->a6;
 		if (verbose) {
