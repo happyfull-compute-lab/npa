@@ -38,8 +38,9 @@
   ascend/ecall uses it (not mtvec). Timer/other M traps still `mtvec`.
 - **edel=1 on Linux DCB** — child local exc = `stvec` (RISC-V map).
   Explicit `exc` address field not yet wired (stvec is stand-in).
-- **SBI as ascend(SERVICE)** — firmware treats ecall as SERVICE with
-  SBI payload in `x`; a dedicated service ABI is later.
+- **ascend(SERVICE, x) ABI live** — `SPEC_ABI.md` service table
+  (PUTC/WRITE/SET_TIMER/…); SBI is x-encoding mapped to the same
+  table. Native: EID 0x4E504100, FID 1, a1=svc.
 - **NPA routing fallback** — `stvec`/`mtvec` still used when NPA fields unset.
 - **Topology** — DESIGN.md 3-hart hyp/vmA/vmB not started; current probe is
   single-hart root→Linux.

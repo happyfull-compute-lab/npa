@@ -48,6 +48,70 @@ struct tf {
 	uint64_t a0, a1, a2, a3, a4, a5, a6, a7;      /* 160-216 */
 };
 
+/* NPA ascend(SERVICE, x) — see SPEC_ABI.md. reason=SERVICE (0). */
+enum {
+	NPA_REASON_SERVICE = 0,
+	NPA_REASON_RESULT = 1,
+	NPA_REASON_EXCEPTION = 2,
+	NPA_REASON_EXIT = 3,
+};
+enum {
+	NPA_SVC_NOP = 0,
+	NPA_SVC_PUTC = 1,
+	NPA_SVC_WRITE = 2,
+	NPA_SVC_READ = 3,
+	NPA_SVC_SET_TIMER = 4,
+	NPA_SVC_IPI = 5,
+	NPA_SVC_SHUTDOWN = 6,
+	NPA_SVC_TIME = 7,
+	NPA_SVC_PROBE = 8,
+	NPA_EID = 0x4E504100UL,
+	NPA_FID_DESCEND = 0,
+	NPA_FID_ASCEND = 1,
+	NPA_FID_REAP = 2,
+};
+
+static uint64_t npa_service(struct tf *f, uint64_t svc, uint64_t a0,
+			    uint64_t a1)
+{
+	volatile uint8_t *u = (void *)UART0;
+	switch (svc) {
+	case NPA_SVC_NOP:
+		return 0;
+	case NPA_SVC_PUTC:
+		*u = (uint8_t)a0;
+		return 0;
+	case NPA_SVC_WRITE: {
+		uint64_t n = a0, addr = a1;
+		for (uint64_t i = 0; i < n; i++)
+			*u = *(volatile uint8_t *)(addr + i);
+		return n;
+	}
+	case NPA_SVC_READ:
+		return 0;
+	case NPA_SVC_SET_TIMER: {
+		volatile uint64_t *mt = (void *)0x2004000UL;
+		*mt = a0;
+		asm volatile("csrc mip, %0" :: "r"(1UL << 5));
+		return 0;
+	}
+	case NPA_SVC_IPI:
+		return 0;
+	case NPA_SVC_SHUTDOWN:
+		uputs("SHUTDOWN\n");
+		for (;;)
+			asm volatile("wfi");
+	case NPA_SVC_TIME: {
+		volatile uint64_t *mt = (void *)0x2000bff8UL;
+		return *mt;
+	}
+	case NPA_SVC_PROBE:
+		return 1;
+	default:
+		return (uint64_t)-2;
+	}
+}
+
 void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 {
 	if (verbose) {
@@ -65,65 +129,77 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 	}
 	unsigned long c = mcause & 0xff;
 	if (c == 8 || c == 9 || c == 11) {
-		/* NPA ascend(SERVICE, x): x is the SBI payload
-		 * (a6=fid, a7=eid, a0–a5 args). reason is SERVICE. */
+		/* NPA ascend — reason SERVICE. x is either native
+		 * (EID 0x4E504100, FID ascend, a1=svc) or SBI x-encoding. */
 		uint64_t err = 0, val = 0;
 		uint64_t eid = f->a7, fid = f->a6;
-		if (verbose) {
-			uputs("S"); uhex(eid); uputs(" f"); uhex(fid);
-			uputs(" a0="); uhex(f->a0); uputs("\n");
-		}
-		if (eid == 0x01UL) {
-			/* legacy console putchar: a0 = char */
-			volatile uint8_t *u = (void *)UART0;
-			*u = (uint8_t)f->a0;
-		} else if (eid == 0x4442434EUL) {
-			/* DBCN: fid 0=write(num,addr_lo,addr_hi), fid 2=write_byte */
-			volatile uint8_t *u = (void *)UART0;
-			if (fid == 0) {
-				uint64_t num = f->a0;
-				uint64_t addr = f->a1;
-				for (uint64_t i = 0; i < num; i++)
-					*u = *(volatile uint8_t *)(addr + i);
-				val = num; /* bytes written */
-			} else if (fid == 1) {
-				val = 0; /* console_read: no input */
-			} else if (fid == 2) {
-				*u = (uint8_t)f->a0;
-			}
-		} else if (eid == 0x10UL) {
-			if (fid == 0)
-				val = 0x02000000UL;
-			else if (fid == 1)
-				val = 0x4E5041UL;
-			else if (fid == 3) {
-				/* probe_extension: report supported extensions */
-				uint32_t ext = (uint32_t)f->a0;
-				if (ext == 0x54494D45UL ||  /* TIME */
-				    ext == 0x735049UL ||    /* IPI */
-				    ext == 0x52464E43UL ||  /* RFENCE */
-				    ext == 0x53525354UL ||  /* SRST */
-				    ext == 0x4442434EUL)    /* DBCN */
-					val = 1;
+		uint64_t reason = f->a0, svc = 0, arg0 = 0, arg1 = 0;
+		if (eid == NPA_EID && fid == NPA_FID_ASCEND) {
+			reason = f->a0;
+			svc = f->a1;
+			arg0 = f->a2;
+			arg1 = f->a3;
+		} else if (eid == NPA_EID && fid == NPA_FID_DESCEND) {
+			err = (uint64_t)-3;
+			goto sbi_out;
+		} else {
+			/* SBI x-encoding → NPA service table */
+			reason = NPA_REASON_SERVICE;
+			if (eid == 0x01UL) {
+				svc = NPA_SVC_PUTC;
+				arg0 = f->a0;
+			} else if (eid == 0x4442434EUL) {
+				if (fid == 0) {
+					svc = NPA_SVC_WRITE;
+					arg0 = f->a0;
+					arg1 = f->a1;
+				} else if (fid == 1) {
+					svc = NPA_SVC_READ;
+				} else {
+					svc = NPA_SVC_PUTC;
+					arg0 = f->a0;
+				}
+			} else if (eid == 0x54494D45UL) {
+				svc = NPA_SVC_SET_TIMER;
+				arg0 = f->a0;
+			} else if (eid == 0x53525354UL) {
+				svc = NPA_SVC_SHUTDOWN;
+			} else if (eid == 0x735049UL || eid == 0x52464E43UL) {
+				svc = NPA_SVC_NOP;
+			} else if (eid == 0x10UL) {
+				/* SBI base: keep Linux bring-up compat */
+				svc = NPA_SVC_PROBE;
+				arg0 = f->a0;
+				if (fid == 0)
+					val = 0x02000000UL;
+				else if (fid == 1)
+					val = 0x4E5041UL;
+				else if (fid == 3) {
+					uint32_t ext = (uint32_t)f->a0;
+					val = (ext == 0x54494D45UL ||
+					       ext == 0x735049UL ||
+					       ext == 0x52464E43UL ||
+					       ext == 0x53525354UL ||
+					       ext == 0x4442434EUL);
+				} else {
+					val = 0;
+				}
+				goto sbi_out;
 			} else {
-				val = 0;
+				uputs("UNKNOWN eid="); uhex(eid); uputs("\n");
+				err = (uint64_t)-2;
+				goto sbi_out;
 			}
-		} else if (eid == 0x54494D45UL) {
-			/* set_timer: program CLINT mtimecmp, clear stale STIP */
-			volatile uint64_t *mt = (void *)0x2004000UL;
-			*mt = f->a0;
-			asm volatile("csrc mip, %0" :: "r"(1UL << 5));
-			val = 0;
-		} else if (eid == 0x735049UL || eid == 0x52464E43UL) {
-			val = 0;
-		} else if (eid == 0x53525354UL) {
-			uputs("SRST\n");
+		}
+		if (reason == NPA_REASON_EXIT) {
+			uputs("EXIT\n");
 			for (;;)
 				asm volatile("wfi");
-		} else {
-			uputs("UNKNOWN eid="); uhex(eid); uputs("\n");
-			err = (uint64_t)-2;
 		}
+		val = npa_service(f, svc, arg0, arg1);
+		if (val == (uint64_t)-2)
+			err = (uint64_t)-2;
+	sbi_out:
 		f->a0 = err;
 		f->a1 = val;
 		asm volatile("csrw mepc, %0" :: "r"(mepc + 4));
