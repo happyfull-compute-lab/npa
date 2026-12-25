@@ -34,14 +34,12 @@
 
 ## Open
 
-- **ascend is bookkeeping + ecall carrier** — `do_interrupt` records
-  child→parent on ecall; parent vector still M-mode `mtvec`.
-  Explicit `ascend(SERVICE)` ABI for SBI is next.
-- **NPA field roles** — `npa_exc` is **child local** exc (edel=1),
-  not parent entry. Do not point it at root `mtvec` or S-mode traps
-  skip Linux `stvec`. Parent service entry needs its own field.
-- **Remove stvec/mtvec fallback** — requires Linux DCB `edel=1` and
-  `exc=stvec` (child self-traps) plus a parent service entry.
+- **Parent service entry** — `npa_parent_exc` from DCB Impdef 0x28;
+  ascend/ecall uses it (not mtvec). Timer/other M traps still `mtvec`.
+- **edel=1 on Linux DCB** — child local exc = `stvec` (RISC-V map).
+  Explicit `exc` address field not yet wired (stvec is stand-in).
+- **SBI as ascend(SERVICE)** — firmware treats ecall as SERVICE with
+  SBI payload in `x`; a dedicated service ABI is later.
 - **NPA routing fallback** — `stvec`/`mtvec` still used when NPA fields unset.
 - **Topology** — DESIGN.md 3-hart hyp/vmA/vmB not started; current probe is
   single-hart root→Linux.

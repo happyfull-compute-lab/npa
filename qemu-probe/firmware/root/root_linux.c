@@ -10,9 +10,15 @@ char trap_stack[4096] __attribute__((aligned(16)));
 /*
  * DCB Spec Field (10 x u32): sz,id,edel,exc,irq,ipa,ptb,child,sec,rsv.
  * ipa/ptb nonzero → S-mode (RISC-V priv mapping for Linux).
+ * edel=1: child manages exceptions via stvec (NPA local exc).
+ * Impdef 0x28: parent service entry (ascend target) — not Spec entry.
  */
-uint32_t linux_dcb[10] __attribute__((aligned(8))) = {
-	40, 1, 0, 0, 0, 1, 1, 0, 0, 0,
+struct {
+	uint32_t spec[10];
+	uint64_t parent_exc;
+} linux_dcb __attribute__((aligned(8))) = {
+	.spec = { 40, 1, 1, 0, 0, 1, 1, 0, 0, 0 },
+	.parent_exc = 0,
 };
 
 static void uputs(const char *s)
@@ -274,6 +280,7 @@ void main(unsigned long hartid, unsigned long dtb)
 	asm volatile("csrw scounteren, %0" :: "r"(0x7UL));
 	/* enable timer + software interrupts: SSIE|MSIE|STIE|MTIE */
 	asm volatile("csrw mie, %0" :: "r"(0xAAUL));
+	linux_dcb.parent_exc = (uint64_t)npa_trap_entry;
 	uputs("B linux\n");
 
 	uputs("C before-descend\n");
