@@ -53,25 +53,11 @@ are service arguments (RISC-V: `a2`–`a4`).
 
 Unknown svc: `a0 = -2` (ENOSVC).
 
-## SBI compatibility (x encoding)
+## SBI compatibility (removed)
 
-Linux SBI `ecall` is **not** a second primitive. It is an **x encoding**
-of `ascend(SERVICE, x)` while the guest still speaks SBI. The parent
-maps it to the same service table:
-
-| SBI | EID | FID | → NPA svc |
-|-----|-----|-----|-----------|
-| legacy putchar | `0x01` | 0 | PUTC |
-| DBCN write | `0x4442434E` | 0 | WRITE |
-| DBCN read | `0x4442434E` | 1 | READ |
-| DBCN write_byte | `0x4442434E` | 2 | PUTC |
-| TIME set_timer | `0x54494D45` | 0 | SET_TIMER |
-| SRST | `0x53525354` | 0 | SHUTDOWN |
-| base get_spec / impl / version | `0x10` | 0/1/2 | PROBE-ish (compat) |
-| base probe_extension | `0x10` | 3 | PROBE (compat eid) |
-
-After a native NPA guest exists, drop the SBI map and call
-`ecall` with EID `0x4E504100`, FID `1`, `a1=svc`.
+SBI `ecall` is **not** accepted. Parent logs `NON-NPA ecall` and
+returns `-2`. Guests must use EID `0x4E504100`, FID `1`, `a1=svc`.
+(Linux needs an NPA service stub before it can boot again.)
 
 ## Semantics (must match SPEC_NPA_CORE)
 

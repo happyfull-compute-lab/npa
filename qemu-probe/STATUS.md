@@ -38,9 +38,9 @@
   ascend/ecall uses it (not mtvec). Timer/other M traps still `mtvec`.
 - **edel=1 on Linux DCB** — child local exc = `stvec` (RISC-V map).
   Explicit `exc` address field not yet wired (stvec is stand-in).
-- **ascend(SERVICE, x) ABI live** — `SPEC_ABI.md` service table
-  (PUTC/WRITE/SET_TIMER/…); SBI is x-encoding mapped to the same
-  table. Native: EID 0x4E504100, FID 1, a1=svc.
+- **Native guest green** — `firmware/npa_guest` uses EID 0x4E504100
+  FID 1; `run-native.sh`. SBI map **removed** (NON-NPA ecall → -2).
+- **Linux needs NPA service stub** — stock SBI no longer accepted.
 - **NPA routing fallback** — `stvec`/`mtvec` still used when NPA fields unset.
 - **Topology** — DESIGN.md 3-hart hyp/vmA/vmB not started; current probe is
   single-hart root→Linux.
