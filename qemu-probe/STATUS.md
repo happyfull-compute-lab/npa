@@ -40,7 +40,9 @@
   Explicit `exc` address field not yet wired (stvec is stand-in).
 - **Native guest green** — `firmware/npa_guest` uses EID 0x4E504100
   FID 1; `run-native.sh`. SBI map **removed** (NON-NPA ecall → -2).
-- **Linux needs NPA service stub** — stock SBI no longer accepted.
+- **Linux NPA stub in-tree** — `linux-npa/sbi_ecall.c` maps SBI→
+  ascend(SERVICE); `apply-sbi-stub.sh`. Linux login re-verified.
+  Stock SBI ecall still rejected by firmware.
 - **NPA routing fallback** — `stvec`/`mtvec` still used when NPA fields unset.
 - **Topology** — DESIGN.md 3-hart hyp/vmA/vmB not started; current probe is
   single-hart root→Linux.
