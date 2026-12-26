@@ -36,8 +36,8 @@
 
 - **Parent service entry** — `npa_parent_exc` from DCB Impdef 0x28;
   ascend/ecall uses it (not mtvec). Timer/other M traps still `mtvec`.
-- **edel=1 on Linux DCB** — child local exc = `stvec` (RISC-V map).
-  Explicit `exc` address field not yet wired (stvec is stand-in).
+- **edel=1 child exc** — `write_stvec` mirrors into `npa_exc`;
+  S-traps use `npa_exc` when edel=1. DCB `exc` word still unused.
 - **Native guest green** — `firmware/npa_guest` uses EID 0x4E504100
   FID 1; `run-native.sh`. SBI map **removed** (NON-NPA ecall → -2).
 - **Linux NPA stub in-tree** — `linux-npa/sbi_ecall.c` maps SBI→
