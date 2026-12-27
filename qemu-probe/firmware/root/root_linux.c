@@ -8,17 +8,24 @@ static const int verbose;
 char trap_stack[4096] __attribute__((aligned(16)));
 
 /*
- * DCB Spec Field (10 x u32): sz,id,edel,exc,irq,ipa,ptb,child,sec,rsv.
- * ipa/ptb nonzero → S-mode (RISC-V priv mapping for Linux).
- * edel=1: child manages exceptions via stvec (NPA local exc).
- * Impdef 0x28: parent service entry (ascend target) — not Spec entry.
+ * DCB = one domain control word (parent-created).
+ * Impdef 0x28: that domain's CALL/FAULT entry (exc vector).
+ * Root boot: one descend(root_dcb) to self-limit, then descend child.
  */
 struct {
 	uint32_t spec[10];
-	uint64_t parent_exc;
+	uint64_t exc;
+} root_dcb __attribute__((aligned(8))) = {
+	.spec = { 40, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+	.exc = 0,
+};
+struct {
+	uint32_t spec[10];
+	uint64_t exc;
 } linux_dcb __attribute__((aligned(8))) = {
+	/* edel=1: child FAULT local (stvec/npa_exc). */
 	.spec = { 40, 1, 1, 0, 0, 1, 1, 0, 0, 0 },
-	.parent_exc = 0,
+	.exc = 0,
 };
 
 static void uputs(const char *s)
@@ -312,15 +319,27 @@ void main(unsigned long hartid, unsigned long dtb)
 	asm volatile("csrw scounteren, %0" :: "r"(0x7UL));
 	/* enable timer + software interrupts: SSIE|MSIE|STIE|MTIE */
 	asm volatile("csrw mie, %0" :: "r"(0xAAUL));
-	linux_dcb.parent_exc = (uint64_t)npa_trap_entry;
+	root_dcb.exc = (uint64_t)npa_trap_entry;
 	uputs("B linux\n");
 
-	uputs("C before-descend\n");
+	uputs("C self-descend\n");
+	/* Root self-limit: enter root_dcb domain (same-priv view). */
+	asm volatile(
+		"la t0, root_dcb\n\t"
+		"la t1, 1f\n\t"
+		".balign 4\n\t"
+		".word 0x0062800B\n"
+		"1:\n\t"
+		:
+		:
+		: "t0", "t1", "memory"
+	);
+
+	uputs("D before-descend\n");
 	/*
-	 * descend(rs1=dcb, rs2=entry) — instruction operands use t0/t1
-	 * so a0/a1 already hold the Linux boot ABI (hartid, dtb) when
-	 * we land at LINUX_ENTRY. The helper switches PC to entry and
-	 * derives priv from DCB ipa/ptb.
+	 * descend(rs1=dcb, rs2=entry) — operands on t0/t1 so a0/a1
+	 * keep the Linux boot ABI (hartid, dtb). Parent is root_dcb;
+	 * CALL/FAULT land at root_dcb.exc (Impdef 0x28).
 	 */
 	asm volatile(
 		"la t0, linux_dcb\n\t"
