@@ -67,3 +67,6 @@ Requires: `qemu-npa` build at
 ---
 
 Signature: **Arthur Dev**
+
+- **Thin NPA in QEMU** — parent_dcb@0x28 / exc@0x30; PA DCB access;
+  ascend keeps current_dcb (mret resume); entry=0 domain-only.

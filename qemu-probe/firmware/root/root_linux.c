@@ -8,24 +8,24 @@ static const int verbose;
 char trap_stack[4096] __attribute__((aligned(16)));
 
 /*
- * DCB = one domain control word (parent-created).
- * Impdef 0x28: that domain's CALL/FAULT entry (exc vector).
- * Root boot: one descend(root_dcb) to self-limit, then descend child.
+ * Thin NPA DCB: Spec 10 words + hw parent_dcb + 64-bit exc (Impdef).
+ * 0x28 parent_dcb: hardware-filled on descend (child cannot read).
+ * 0x30 exc: CALL/FAULT entry of this domain.
  */
 struct {
 	uint32_t spec[10];
+	uint64_t parent_dcb;
 	uint64_t exc;
 } root_dcb __attribute__((aligned(8))) = {
 	.spec = { 40, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-	.exc = 0,
 };
 struct {
 	uint32_t spec[10];
+	uint64_t parent_dcb;
 	uint64_t exc;
 } linux_dcb __attribute__((aligned(8))) = {
 	/* edel=1: child FAULT local (stvec/npa_exc). */
 	.spec = { 40, 1, 1, 0, 0, 1, 1, 0, 0, 0 },
-	.exc = 0,
 };
 
 static void uputs(const char *s)
@@ -128,10 +128,16 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 		uint64_t code = mcause & 0xff;
 		if (code == 7) {
 			volatile uint64_t *mt = (volatile uint64_t *)0x2004000UL;
+			uint64_t stv;
 			*mt = 0xffffffffffffffffULL;
-			asm volatile("csrs mip, %0" :: "r"(1UL << 5));
+			asm volatile("csrr %0, stvec" : "=r"(stv));
+			if (stv)
+				asm volatile("csrs mip, %0" :: "r"(1UL << 5));
 		}
 		asm volatile("csrw mepc, %0" :: "r"(mepc));
+		if (verbose) {
+			uputs("IRQret pc="); uhex(mepc); uputs("\n");
+		}
 		return;
 	}
 	unsigned long c = mcause & 0xff;
@@ -165,6 +171,7 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 	npa_out:
 		f->a0 = err;
 		f->a1 = val;
+		/* ISA return resumes the child (current_dcb stays child). */
 		asm volatile("csrw mepc, %0" :: "r"(mepc + 4));
 		return;
 	}
