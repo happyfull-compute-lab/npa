@@ -14,10 +14,12 @@ char trap_stack[4096] __attribute__((aligned(16)));
  * 0x28 parent_dcb: hardware-filled on descend (child cannot read).
  * 0x30 exc: CALL/FAULT entry of this domain.
  */
+/* Domain object: DCB + CONTEXT (pc at Impdef 0x38). */
 struct {
 	uint32_t spec[10];
 	uint64_t parent_dcb;
 	uint64_t exc;
+	uint64_t ctx_pc;
 } root_dcb __attribute__((aligned(8))) = {
 	.spec = { 40, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 };
@@ -25,8 +27,8 @@ struct {
 	uint32_t spec[10];
 	uint64_t parent_dcb;
 	uint64_t exc;
+	uint64_t ctx_pc;
 } linux_dcb __attribute__((aligned(8))) = {
-	/* edel=1: child FAULT local (stvec/npa_exc). */
 	.spec = { 40, 1, 1, 0, 0, 1, 1, 0, 0, 0 },
 };
 
