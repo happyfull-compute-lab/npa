@@ -4,6 +4,8 @@
 
 static volatile uint64_t trap_n;
 static volatile uint64_t saved_sp;
+static volatile uint64_t npa_ret_dcb_g;
+static volatile uint64_t npa_ret_pc_g;
 static const int verbose;
 char trap_stack[4096] __attribute__((aligned(16)));
 
@@ -134,7 +136,8 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 			if (stv)
 				asm volatile("csrs mip, %0" :: "r"(1UL << 5));
 		}
-		asm volatile("csrw mepc, %0" :: "r"(mepc));
+		npa_ret_dcb_g = (uint64_t)&linux_dcb;
+		npa_ret_pc_g = mepc;
 		if (verbose) {
 			uputs("IRQret pc="); uhex(mepc); uputs("\n");
 		}
@@ -171,8 +174,9 @@ void npa_c_handler(struct tf *f, uint64_t mcause, uint64_t mepc)
 	npa_out:
 		f->a0 = err;
 		f->a1 = val;
-		/* ISA return resumes the child (current_dcb stays child). */
-		asm volatile("csrw mepc, %0" :: "r"(mepc + 4));
+		/* CALL ret: descend(caller_dcb, return_pc) after GPR restore. */
+		npa_ret_dcb_g = (uint64_t)&linux_dcb;
+		npa_ret_pc_g = mepc + 4;
 		return;
 	}
 	if (c == 7 || (mcause >> 63)) {
@@ -304,7 +308,9 @@ __attribute__((aligned(4), naked)) void npa_trap_entry(void)
 		"la t0, saved_sp\n"
 		"ld sp, 0(t0)\n"
 		"csrr t0, mscratch\n"
-		"mret\n"
+		/* NPA RET (custom-0 funct3=1): restore return_pc + caller_dcb */
+		".balign 4\n"
+		".word 0x0000100B\n"
 	);
 }
 
